@@ -1,0 +1,93 @@
+services:
+  app:
+    build:
+      context: ./backend
+      dockerfile: docker/php/Dockerfile
+    container_name: inventory_app
+    restart: unless-stopped
+    volumes:
+      - ./backend:/var/www/html
+      - backend_vendor:/var/www/html/vendor
+    environment:
+      APP_ENV: production
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_DATABASE: ${DB_DATABASE:-inventory}
+      DB_USERNAME: ${DB_USERNAME:-inventory}
+      DB_PASSWORD: ${DB_PASSWORD:-inventory}
+      JWT_SECRET: ${JWT_SECRET:-change-me}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - inventory_net
+
+  nginx:
+    image: nginx:alpine
+    container_name: inventory_nginx
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      - ./backend:/var/www/html
+      - ./backend/docker/nginx/default.conf:/etc/nginx/conf.d/default.conf
+    depends_on:
+      - app
+    networks:
+      - inventory_net
+
+  db:
+    image: postgres:15-alpine
+    container_name: inventory_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-inventory}
+      POSTGRES_USER: ${DB_USERNAME:-inventory}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-inventory}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-inventory}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - inventory_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: inventory_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    environment:
+      VITE_API_URL: http://localhost:8080/api
+    networks:
+      - inventory_net
+
+  scheduler:
+    build:
+      context: ./backend
+      dockerfile: docker/php/Dockerfile
+    container_name: inventory_scheduler
+    restart: unless-stopped
+    command: sh -c "while true; do php artisan schedule:run; sleep 60; done"
+    volumes:
+      - ./backend:/var/www/html
+      - backend_vendor:/var/www/html/vendor
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - inventory_net
+
+volumes:
+  db_data:
+  backend_vendor:
+
+networks:
+  inventory_net:
+    driver: bridge
